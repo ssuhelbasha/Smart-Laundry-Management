@@ -176,7 +176,7 @@ jobs:
 
       # ── Publish to GitHub Pages ───────────────────
       - name: 🌐 Publish Reports to GitHub Pages
-        if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: always() && vars.ENABLE_GH_PAGES == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: peaceiris/actions-gh-pages@v3
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

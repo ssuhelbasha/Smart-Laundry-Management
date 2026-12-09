@@ -54,7 +54,7 @@ jobs:
 
       - name: 🚀 Stage 5 – Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v3
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        if: vars.ENABLE_GH_PAGES == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./WEB_APPLICATION/FRONTEND/React/laundry_frontend_react/dist
@@ -145,7 +145,7 @@ jobs:
           retention-days: 30
 
       - name: 🌐 Stage 12 – Publish Reports to GitHub Pages
-        if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: always() && vars.ENABLE_GH_PAGES == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: peaceiris/actions-gh-pages@v3
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
