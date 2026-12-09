@@ -1181,6 +1181,68 @@ app.put('/api/pricing', async (req, res) => {
   res.json({ success: true, pricing: { basePrice } });
 });
 
+function formatLocalDateYMD(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function normalizePickupDateYMD(rawDate) {
+  if (!rawDate || typeof rawDate !== 'string') return null;
+  const datePart = rawDate.trim().split('T')[0];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return null;
+  const [y, m, d] = datePart.split('-').map(Number);
+  const parsed = new Date(y, m - 1, d);
+  if (parsed.getFullYear() !== y || parsed.getMonth() !== m - 1 || parsed.getDate() !== d) {
+    return null;
+  }
+  return datePart;
+}
+
+function isFuturePickupDate(rawDate) {
+  const normalized = normalizePickupDateYMD(rawDate);
+  if (!normalized) return false;
+  const todayStr = formatLocalDateYMD(new Date());
+  return normalized > todayStr;
+}
+
+function mapSupabaseReview(r) {
+  return {
+    reviewId: r.review_id,
+    orderId: r.order_id,
+    userId: r.user_id,
+    staffId: r.staff_id,
+    rating: Number(r.rating),
+    comment: r.comment,
+    createdAt: Number(r.created_at)
+  };
+}
+
+async function getReviewsByOrderIdMap(localDb) {
+  const map = new Map();
+  if (Array.isArray(localDb.reviews)) {
+    localDb.reviews.forEach(r => {
+      const oId = r.orderId || r.order_id;
+      if (oId) map.set(oId, r);
+    });
+  }
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.from('reviews').select('*');
+      if (!error && Array.isArray(data)) {
+        data.forEach(r => {
+          const mapped = mapSupabaseReview(r);
+          map.set(mapped.orderId, mapped);
+        });
+      }
+    } catch (err) {
+      // Gracefully fall back to localDb.reviews if Supabase reviews table is not yet created
+    }
+  }
+  return map;
+}
+
 app.get('/api/orders', async (req, res) => {
   const { userId, staffId } = req.query;
   const localDb = readLocalDb();
@@ -1217,7 +1279,7 @@ app.get('/api/orders', async (req, res) => {
     }
   }
 
-  // Populate customer details
+  // Populate customer and assigned staff details
   let allUsersMap = new Map();
   if (localDb.users) {
       localDb.users.forEach(u => allUsersMap.set(u.userId || u.user_id, { name: u.name, email: u.email, phone: u.phone }));
@@ -1234,13 +1296,19 @@ app.get('/api/orders', async (req, res) => {
       }
   }
 
+  const reviewsMap = await getReviewsByOrderIdMap(localDb);
+
   const populatedOrders = orders.map(o => {
       const user = allUsersMap.get(o.userId) || {};
+      const staff = o.assignedStaffId ? (allUsersMap.get(o.assignedStaffId) || {}) : {};
+      const review = reviewsMap.get(o.orderId) || null;
       return { 
           ...o, 
           customerName: user.name || "Unknown Customer",
           customerEmail: user.email || "Unknown Email",
-          customerPhone: user.phone || "Unknown Phone"
+          customerPhone: user.phone || "Unknown Phone",
+          staffName: staff.name || null,
+          review
       };
   });
 
@@ -1250,6 +1318,14 @@ app.get('/api/orders', async (req, res) => {
 app.post('/api/orders', async (req, res) => {
   const { userId, serviceType, fabricType, totalQuantity, pickupDate, totalPrice } = req.body;
   const cost = parseFloat(totalPrice) || 0.00;
+
+  if (!isFuturePickupDate(pickupDate)) {
+    return res.status(400).json({
+      success: false,
+      message: "Pickup date must be a future date (starting from tomorrow)."
+    });
+  }
+  const normalizedPickupDate = normalizePickupDateYMD(pickupDate);
   
   const localDb = readLocalDb();
   const userIdx = localDb.users?.findIndex(u => u.userId === userId || u.user_id === userId);
@@ -1298,7 +1374,7 @@ app.post('/api/orders', async (req, res) => {
       serviceType,
       fabricType,
       totalQuantity: parseInt(totalQuantity) || 1,
-      pickupDate,
+      pickupDate: normalizedPickupDate,
       status: "Pending",
       totalPrice: cost,
       paymentStatus: "Paid",
@@ -1317,7 +1393,7 @@ app.post('/api/orders', async (req, res) => {
           service_type: serviceType,
           fabric_type: fabricType,
           total_quantity: parseInt(totalQuantity) || 1,
-          pickup_date: pickupDate,
+          pickup_date: normalizedPickupDate,
           status: "Pending",
           total_price: cost,
           payment_status: "Paid",
@@ -1332,7 +1408,7 @@ app.post('/api/orders', async (req, res) => {
       const confirmHtml = getStandardEmailTemplate(
           customer.name || 'Customer', 
           'Your laundry order has been successfully placed and confirmed.',
-          { id: orderId, status: "Pending", date: pickupDate, total: `₹${cost}` },
+          { id: orderId, status: "Pending", date: normalizedPickupDate, total: `₹${cost}` },
           'We will process your order shortly and keep you updated on its status.'
       );
       sendEmail({
@@ -1345,7 +1421,7 @@ app.post('/api/orders', async (req, res) => {
       const adminHtml = getStandardEmailTemplate(
           "Admin", 
           `A new laundry order (#${orderId}) has been placed.`,
-          { id: orderId, status: "Pending", date: pickupDate, total: `₹${cost}` }
+          { id: orderId, status: "Pending", date: normalizedPickupDate, total: `₹${cost}` }
       );
       sendEmail({
           to: ADMIN_EMAIL,
@@ -1553,6 +1629,220 @@ app.put('/api/orders/:id/status', async (req, res) => {
 
   if (!order) return res.status(404).json({ success: false, message: "Order not found" });
   res.json({ success: true, order });
+});
+
+// Staff Review Endpoints (post-delivery, assigned staff only, once per wash, emailed to admin)
+app.get('/api/reviews', async (req, res) => {
+  const { orderId, staffId } = req.query;
+  const localDb = readLocalDb();
+  const reviewsMap = await getReviewsByOrderIdMap(localDb);
+  let reviews = Array.from(reviewsMap.values());
+
+  if (orderId) reviews = reviews.filter(r => r.orderId === orderId);
+  if (staffId) reviews = reviews.filter(r => r.staffId === staffId);
+
+  const usersMap = new Map();
+  if (Array.isArray(localDb.users)) {
+    localDb.users.forEach(u => usersMap.set(u.userId || u.user_id, u));
+  }
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data } = await supabase.from('users').select('user_id, name, email');
+      if (data) data.forEach(u => usersMap.set(u.user_id, u));
+    } catch (_) {}
+  }
+
+  const enriched = reviews
+    .map(r => ({
+      ...r,
+      customerName: usersMap.get(r.userId)?.name || r.customerName || 'Unknown Customer',
+      staffName: usersMap.get(r.staffId)?.name || r.staffName || 'Unknown Staff',
+    }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+  res.json(enriched);
+});
+
+app.post('/api/orders/:id/review', async (req, res) => {
+  const orderId = req.params.id;
+  const { userId, rating, comment } = req.body;
+
+  const numericRating = Number(rating);
+  const cleanComment = typeof comment === 'string' ? comment.trim() : '';
+
+  if (!userId) {
+    return res.status(400).json({ success: false, message: "Customer userId is required." });
+  }
+  if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+    return res.status(400).json({ success: false, message: "Rating must be an integer between 1 and 5." });
+  }
+  if (!cleanComment) {
+    return res.status(400).json({ success: false, message: "Please provide a review comment." });
+  }
+
+  const localDb = readLocalDb();
+  let order = null;
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data } = await supabase.from('orders').select('*').eq('order_id', orderId).single();
+      if (data) {
+        order = {
+          orderId: data.order_id,
+          userId: data.user_id,
+          serviceType: data.service_type,
+          fabricType: data.fabric_type,
+          totalQuantity: data.total_quantity,
+          pickupDate: data.pickup_date,
+          status: data.status,
+          totalPrice: parseFloat(data.total_price || 0),
+          paymentStatus: data.payment_status,
+          assignedStaffId: data.assigned_staff_id,
+          createdAt: data.created_at
+        };
+      }
+    } catch (err) {
+      console.error("Supabase review order lookup error:", err.message);
+    }
+  }
+
+  if (!order && Array.isArray(localDb.orders)) {
+    order = localDb.orders.find(o => o.orderId === orderId || o.order_id === orderId) || null;
+  }
+
+  if (!order) {
+    return res.status(404).json({ success: false, message: "Order not found." });
+  }
+
+  const orderOwnerId = order.userId || order.user_id;
+  if (orderOwnerId !== userId) {
+    return res.status(403).json({ success: false, message: "You can only review your own laundry orders." });
+  }
+
+  if (order.status !== 'Delivered') {
+    return res.status(400).json({ success: false, message: "Staff can only be reviewed after delivery is completed." });
+  }
+
+  const staffId = order.assignedStaffId || order.assigned_staff_id;
+  if (!staffId) {
+    return res.status(400).json({ success: false, message: "No staff member was assigned to complete this order." });
+  }
+
+  const reviewsMap = await getReviewsByOrderIdMap(localDb);
+  if (reviewsMap.has(orderId)) {
+    return res.status(409).json({ success: false, message: "You have already submitted a review for this wash." });
+  }
+
+  // Look up customer & staff details
+  let customer = localDb.users?.find(u => u.userId === orderOwnerId || u.user_id === orderOwnerId) || null;
+  let staff = localDb.users?.find(u => u.userId === staffId || u.user_id === staffId) || null;
+  let adminUser = localDb.users?.find(u => u.role === 'admin') || null;
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data: userRows } = await supabase
+        .from('users')
+        .select('user_id, name, email, role')
+        .in('user_id', [orderOwnerId, staffId]);
+      if (Array.isArray(userRows)) {
+        const cRow = userRows.find(u => u.user_id === orderOwnerId);
+        const sRow = userRows.find(u => u.user_id === staffId);
+        if (cRow) customer = { ...customer, ...cRow };
+        if (sRow) staff = { ...staff, ...sRow };
+      }
+      if (!ADMIN_EMAIL && !adminUser?.email) {
+        const { data: admRow } = await supabase.from('users').select('email, name').eq('role', 'admin').limit(1).single();
+        if (admRow) adminUser = admRow;
+      }
+    } catch (_) {}
+  }
+
+  if (!staff) {
+    return res.status(400).json({ success: false, message: "Assigned staff record could not be verified." });
+  }
+
+  const reviewId = 'rev_' + Math.random().toString(36).substr(2, 9);
+  const review = {
+    reviewId,
+    orderId,
+    userId: orderOwnerId,
+    staffId,
+    rating: numericRating,
+    comment: cleanComment,
+    customerName: customer?.name || 'Customer',
+    staffName: staff?.name || 'Staff Member',
+    createdAt: Date.now()
+  };
+
+  if (!Array.isArray(localDb.reviews)) localDb.reviews = [];
+  localDb.reviews.push(review);
+  writeLocalDb(localDb);
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { error } = await supabase.from('reviews').insert([{
+        review_id: reviewId,
+        order_id: orderId,
+        user_id: orderOwnerId,
+        staff_id: staffId,
+        rating: numericRating,
+        comment: cleanComment,
+        created_at: review.createdAt
+      }]);
+      if (error) {
+        console.warn("Supabase reviews insert notice:", error.message);
+      }
+    } catch (err) {
+      console.warn("Supabase reviews insert exception:", err.message);
+    }
+  }
+
+  // Send review email directly to Admin
+  const recipientAdminEmail = ADMIN_EMAIL || adminUser?.email;
+  let emailSent = false;
+  if (recipientAdminEmail) {
+    const starsText = '★'.repeat(numericRating) + '☆'.repeat(5 - numericRating);
+    const reviewHtml = getStandardEmailTemplate(
+      'Admin',
+      `A customer has submitted a staff performance review for completed order <strong>#${orderId}</strong>.`,
+      {
+        id: orderId,
+        status: order.status,
+        date: normalizePickupDateYMD(order.pickupDate || order.pickup_date) || order.pickupDate,
+        total: `₹${parseFloat(order.totalPrice || 0).toFixed(2)}`
+      },
+      `
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-top: 12px;">
+          <p style="margin: 0 0 8px 0;"><strong>Staff Reviewed:</strong> ${staff.name || 'Staff'} (${staff.email || staffId})</p>
+          <p style="margin: 0 0 8px 0;"><strong>Reviewed By:</strong> ${customer?.name || 'Customer'} (${customer?.email || orderOwnerId})</p>
+          <p style="margin: 0 0 8px 0;"><strong>Service:</strong> ${order.serviceType} (${order.fabricType}, ${order.totalQuantity} items)</p>
+          <p style="margin: 0 0 8px 0; font-size: 16px;"><strong>Rating:</strong> <span style="color: #d97706;">${starsText}</span> (${numericRating}/5)</p>
+          <p style="margin: 0;"><strong>Customer Comment:</strong><br/>"${cleanComment.replace(/</g, '&lt;').replace(/>/g, '&gt;')}"</p>
+        </div>
+      `
+    );
+
+    try {
+      await sendEmail({
+        to: recipientAdminEmail,
+        subject: `New Staff Review (${numericRating}/5 ★) for ${staff.name || 'Staff'} — #${orderId}`,
+        text: `Staff Review for ${staff.name || staffId} on Order #${orderId}\nCustomer: ${customer?.name || orderOwnerId}\nRating: ${numericRating}/5\nComment: ${cleanComment}`,
+        html: reviewHtml
+      });
+      emailSent = true;
+    } catch (emailErr) {
+      console.error("Admin review notification email failed:", emailErr.message);
+    }
+  }
+
+  res.json({
+    success: true,
+    message: emailSent
+      ? "Thank you! Your review has been submitted and sent to the admin."
+      : "Thank you! Your review has been submitted.",
+    review,
+    emailSent
+  });
 });
 
 // Admin Email Test Endpoint

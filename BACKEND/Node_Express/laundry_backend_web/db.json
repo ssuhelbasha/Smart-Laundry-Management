@@ -9,7 +9,7 @@
       "address": "123 Clean Street, Bubble Town",
       "role": "admin",
       "status": "approved",
-      "walletBalance": 617.5,
+      "walletBalance": 647.5,
       "wallet_balance": 500
     },
     {
@@ -524,7 +524,7 @@
       "status": "Pending",
       "totalPrice": 22.5,
       "paymentStatus": "Paid",
-      "assignedStaffId": null,
+      "assignedStaffId": "usr_yqs7h7h5q",
       "createdAt": 1793629714760
     },
     {
@@ -539,9 +539,59 @@
       "paymentStatus": "Paid",
       "assignedStaffId": "usr_yqs7h7h5q",
       "createdAt": 1793633533351
+    },
+    {
+      "orderId": "ord_6u9zunpq9",
+      "userId": "usr_d45e02qtg",
+      "serviceType": "Wash & Fold",
+      "fabricType": "Cotton",
+      "totalQuantity": 1,
+      "pickupDate": "2026-11-13",
+      "status": "Delivered",
+      "totalPrice": 15,
+      "paymentStatus": "Paid",
+      "assignedStaffId": "usr_2cgksw80x",
+      "createdAt": 1795237085515
+    },
+    {
+      "orderId": "ord_ojr3qdrrc",
+      "userId": "usr_d45e02qtg",
+      "serviceType": "Wash & Fold",
+      "fabricType": "Cotton",
+      "totalQuantity": 1,
+      "pickupDate": "2026-12-10",
+      "status": "Delivered",
+      "totalPrice": 15,
+      "paymentStatus": "Paid",
+      "assignedStaffId": "usr_yqs7h7h5q",
+      "createdAt": 1796815178134
     }
   ],
   "pricing": {
     "basePrice": 15
-  }
+  },
+  "reviews": [
+    {
+      "reviewId": "rev_5649jb2hc",
+      "orderId": "ord_6u9zunpq9",
+      "userId": "usr_d45e02qtg",
+      "staffId": "usr_2cgksw80x",
+      "rating": 4,
+      "comment": "good overall",
+      "customerName": "Basha",
+      "staffName": "irfan",
+      "createdAt": 1796813855588
+    },
+    {
+      "reviewId": "rev_214zjf2oe",
+      "orderId": "ord_ojr3qdrrc",
+      "userId": "usr_d45e02qtg",
+      "staffId": "usr_yqs7h7h5q",
+      "rating": 5,
+      "comment": "excellent",
+      "customerName": "Basha",
+      "staffName": "Sai",
+      "createdAt": 1796815369088
+    }
+  ]
 }

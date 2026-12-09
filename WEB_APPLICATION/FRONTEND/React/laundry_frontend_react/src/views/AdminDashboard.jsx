@@ -3,7 +3,7 @@ import axios from 'axios';
 import { 
   Users, User, FileText, Settings, TrendingUp, Search, Wallet, DollarSign, 
   ArrowRight, UserCheck, CheckCircle2, XCircle, Clock, MapPin, 
-  Camera, Eye, AlertCircle, Phone, Mail, X, Sparkles, Building
+  Camera, Eye, AlertCircle, Phone, Mail, X, Sparkles, Building, Star
 } from 'lucide-react';
 
 const AdminDashboard = ({ user }) => {
@@ -378,9 +378,17 @@ const AdminDashboard = ({ user }) => {
                         </td>
                         <td className="p-5">
                           {staffId ? (
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-bold text-gray-800">{staffName}</span>
-                              <UserCheck size={16} className="text-green-500" />
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-bold text-gray-800">{staffName}</span>
+                                <UserCheck size={16} className="text-green-500" />
+                              </div>
+                              {order.review && (
+                                <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-700 font-semibold" title={order.review.comment}>
+                                  <Star size={12} className="fill-amber-500 text-amber-500" />
+                                  <span>{order.review.rating}/5</span>
+                                </div>
+                              )}
                             </div>
                           ) : order.status === 'Pending' ? (
                             <div className="flex flex-col gap-2">

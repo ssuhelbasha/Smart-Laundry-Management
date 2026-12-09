@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { PlusCircle, Package, Clock, CheckCircle, MapPin, CreditCard, Wallet, Droplets, Wind, Shirt } from 'lucide-react';
+import { PlusCircle, Package, Clock, CheckCircle, MapPin, CreditCard, Wallet, Droplets, Wind, Shirt, Star, UserCheck, X } from 'lucide-react';
 
 const OrderStepper = ({ status }) => {
   const steps = ['Pending', 'Picked Up', 'Washing', 'Drying', 'Delivered'];
@@ -68,6 +68,21 @@ const CustomerDashboard = ({ user }) => {
     cvv: ''
   });
 
+  const [reviewOrder, setReviewOrder] = useState(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+
+  const getMinPickupDate = () => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const y = tomorrow.getFullYear();
+    const m = String(tomorrow.getMonth() + 1).padStart(2, '0');
+    const d = String(tomorrow.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+  const minPickupDate = getMinPickupDate();
+
   const fetchData = async () => {
     try {
       const [ordersRes, priceRes, walletRes] = await Promise.all([
@@ -121,6 +136,11 @@ const CustomerDashboard = ({ user }) => {
 
   const handleCreateOrder = async (e) => {
     e.preventDefault();
+    if (!formData.pickupDate || formData.pickupDate < minPickupDate) {
+      alert('Pickup date must be a future date (starting from tomorrow).');
+      return;
+    }
+
     const estPrice = basePrice * getPriceMultiplier(formData.serviceType, formData.fabricType) * formData.totalQuantity;
     
     if (walletBalance < estPrice) {
@@ -141,6 +161,38 @@ const CustomerDashboard = ({ user }) => {
       setFormData({ ...formData, totalQuantity: 1, pickupDate: '' });
     } catch (err) {
       alert(err.response?.data?.message || "Failed to create order");
+    }
+  };
+
+  const handleOpenReview = (order) => {
+    setReviewOrder(order);
+    setReviewRating(5);
+    setReviewComment('');
+  };
+
+  const handleSubmitReview = async (e) => {
+    e.preventDefault();
+    if (!reviewOrder) return;
+    if (!reviewComment.trim()) {
+      alert('Please enter a review comment.');
+      return;
+    }
+
+    setReviewSubmitting(true);
+    try {
+      const res = await axios.post(`/api/orders/${reviewOrder.orderId}/review`, {
+        userId: user.userId,
+        rating: reviewRating,
+        comment: reviewComment.trim()
+      });
+      alert(res.data?.message || 'Review submitted and emailed to admin!');
+      setReviewOrder(null);
+      setReviewComment('');
+      fetchData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to submit review.');
+    } finally {
+      setReviewSubmitting(false);
     }
   };
 
@@ -271,7 +323,7 @@ const CustomerDashboard = ({ user }) => {
               </div>
               <div className="space-y-1">
                 <label className="block text-sm font-semibold text-gray-700">Pickup Date</label>
-                <input type="date" required className="w-full p-3 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary shadow-sm"
+                <input type="date" required min={minPickupDate} className="w-full p-3 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary shadow-sm"
                   value={formData.pickupDate} onChange={e => setFormData({...formData, pickupDate: e.target.value})} />
               </div>
             </div>
@@ -340,6 +392,44 @@ const CustomerDashboard = ({ user }) => {
                    <h5 className="text-sm font-bold text-gray-700 mb-2">Tracking Status</h5>
                    <OrderStepper status={order.status} />
                 </div>
+
+                {/* Staff Info & Post-Delivery Review Section */}
+                {(order.staffName || (order.status === 'Delivered' && order.assignedStaffId)) && (
+                  <div className="mt-4 pt-4 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-sm text-gray-600">
+                      <UserCheck size={16} className="text-blue-600" />
+                      <span>
+                        Assigned Staff: <strong className="text-gray-800">{order.staffName || 'Staff Member'}</strong>
+                      </span>
+                    </div>
+
+                    {order.status === 'Delivered' && order.assignedStaffId && (
+                      order.review ? (
+                        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm">
+                          <div className="flex items-center gap-1.5 text-amber-700 font-bold">
+                            {[1, 2, 3, 4, 5].map(s => (
+                              <Star
+                                key={s}
+                                size={14}
+                                className={s <= order.review.rating ? 'fill-amber-500 text-amber-500' : 'text-gray-300'}
+                              />
+                            ))}
+                            <span className="ml-1">Reviewed ({order.review.rating}/5)</span>
+                          </div>
+                          <p className="text-xs text-gray-700 mt-1 italic">"{order.review.comment}"</p>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => handleOpenReview(order)}
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-xl shadow-sm transition-colors"
+                        >
+                          <Star size={16} className="fill-white" />
+                          Review Staff
+                        </button>
+                      )
+                    )}
+                  </div>
+                )}
               </div>
               
               <div className="bg-gray-50/80 p-4 px-6 border-t border-gray-100 flex flex-wrap justify-between items-center text-sm font-medium text-gray-600">
@@ -353,6 +443,88 @@ const CustomerDashboard = ({ user }) => {
               </div>
             </div>
           ))}
+        </div>
+      )}
+      {/* Staff Review Modal */}
+      {reviewOrder && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 relative">
+            <button
+              onClick={() => setReviewOrder(null)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+              aria-label="Close review modal"
+            >
+              <X size={20} />
+            </button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-2.5 bg-amber-100 text-amber-600 rounded-xl">
+                <Star size={24} className="fill-amber-500" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-gray-800">Review Staff Performance</h3>
+                <p className="text-xs text-gray-500">
+                  Order #{reviewOrder.orderId.substring(0, 8)} • Staff: <strong>{reviewOrder.staffName || 'Assigned Staff'}</strong>
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitReview} className="space-y-4">
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">Rating</label>
+                <div className="flex items-center gap-2">
+                  {[1, 2, 3, 4, 5].map(star => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setReviewRating(star)}
+                      className="p-1 focus:outline-none transition-transform hover:scale-110"
+                      aria-label={`Rate ${star} stars`}
+                    >
+                      <Star
+                        size={30}
+                        className={star <= reviewRating ? 'fill-amber-400 text-amber-500' : 'text-gray-300'}
+                      />
+                    </button>
+                  ))}
+                  <span className="ml-2 text-sm font-bold text-gray-700">{reviewRating} / 5</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">Your Feedback</label>
+                <textarea
+                  rows="3"
+                  required
+                  placeholder="Share your experience with the pickup, wash quality, and delivery..."
+                  className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-400 focus:bg-white text-sm"
+                  value={reviewComment}
+                  onChange={e => setReviewComment(e.target.value)}
+                />
+              </div>
+
+              <p className="text-xs text-gray-500">
+                Note: Reviews can only be submitted once per completed wash and will be emailed directly to the Admin.
+              </p>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setReviewOrder(null)}
+                  className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold rounded-xl text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reviewSubmitting}
+                  className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-sm shadow-md disabled:opacity-50"
+                >
+                  {reviewSubmitting ? 'Sending...' : 'Submit Review'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

@@ -17,3 +17,11 @@ node_modules/
 **/node_modules/
 dist/
 .env
+*.env
+*.env.*
+!.env.example
+vercel-import.env
+**/build/
+**/.dart_tool/
+**/.gradle/
+**/ephemeral/
